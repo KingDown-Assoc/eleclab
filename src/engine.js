@@ -794,7 +794,10 @@ function measureResistance(components, wires, mmId) {
    labelOf(c) names a branch; the UI passes its compLabel (the engine has no UI name tables). */
 function kirchhoffAnalysis(components, sim, labelOf = (c) => c.name || c.type) {
   if (!sim || !sim.ok || sim.shortCircuit) return { ok: false };
-  const isBranch = (c) => ["resistor", "pot", "motor", "lamp", "fuse", "battery", "acsource", "inductor", "capacitor", "ammeter", "wattmeter"].includes(c.type) || (c.type === "multimeter" && c.mode === "A");
+  const isBranch = (c) => ["resistor", "pot", "motor", "lamp", "fuse", "battery", "acsource", "inductor", "capacitor", "ammeter", "wattmeter", "diode", "led", "zener", "relay"].includes(c.type) || (c.type === "multimeter" && c.mode === "A");
+  // Any other part carrying current (transistor, op-amp, sensor…) would silently break Σ I = 0: refuse rather than mislead.
+  const other = components.filter((c) => !isBranch(c) && !["voltmeter", "multimeter", "probe", "ground", "switch", "spdt", "node", "breadboard"].includes(c.type));
+  if (other.length) return { ok: false, unsupported: [...new Set(other.map(labelOf))] };
   const Vof = (n) => (n === sim.ref ? 0 : (sim.nodeVoltage[n] ?? 0));
   const branches = [];
   for (const c of components) {
