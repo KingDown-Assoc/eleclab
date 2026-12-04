@@ -6237,6 +6237,7 @@ function Dashboard({ components, wires, sim, totalSourceCurrent, currentMission,
     <>
       <div className="panel">
         <div className="panel-title">{timeMode ? <Timer size={15} /> : <Activity size={15} />} {timeMode ? "Mode temps" : "État du circuit"}</div>
+        {sim?.converged === false && !sim.shortCircuit && <p className="note-line warn">La simulation n'a pas réussi à converger : les valeurs affichées peuvent être fausses.</p>}
         {components.length === 0 ? (
           <p className="muted-p">Ajoute une pile et un composant pour voir les mesures.</p>
         ) : timeMode ? (
