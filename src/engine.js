@@ -823,7 +823,8 @@ function kirchhoffAnalysis(components, sim, labelOf = (c) => c.name || c.type) {
     }
     if (terms.length < 2) continue;
     const sum = terms.reduce((s, t) => s + t.inI, 0);
-    nodes.push({ V: Vof(n), terms, sum, junction: terms.length >= 3 });
+    // A junction splits a visible current: a branch under half the 0,1 mA display step (dangling, shorted, dim) does not count.
+    nodes.push({ V: Vof(n), terms, sum, junction: terms.filter((t) => Math.abs(t.inI) >= 5e-5).length >= 3 });
   }
   nodes.sort((a, b) => (b.junction - a.junction) || (b.V - a.V));
   // Σ I ≠ 0 means the currents are not trustworthy (a solve that did not converge, or round-off divided by a near-zero resistance): refuse rather than tick "≈ 0".
