@@ -7464,11 +7464,11 @@ export default function ElecLab() {
   }, [staticSim, components, wires, completed, activeMission, openKirch]);
 
   // Undo or delete under the modal can leave nothing to analyse: close it, or it would reappear on its own
-  // and validate m23 without a click (an unsupported circuit stays open, the modal says why).
+  // and validate m23 without a click (an unsupported or unbalanced circuit stays open, the modal says why).
   useEffect(() => {
     if (!openKirch) return;
     const k = kirchhoffAnalysis(components, sim);
-    if (!k.ok && !k.unsupported) setOpenKirch(false);
+    if (!k.ok && !k.unsupported && !k.unbalanced) setOpenKirch(false);
   }, [openKirch, components, sim]);
 
   const celebratedRef = useRef(MISSIONS.every((m) => (boot.prog.completed || []).includes(m.id)));
