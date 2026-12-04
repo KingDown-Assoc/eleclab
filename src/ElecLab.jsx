@@ -9286,7 +9286,7 @@ function LessonModal({ lesson, onClose, onLoadExample, flowMode, level, onLevel,
 }
 
 function KirchhoffModal({ data, onClose }) {
-  if (!data || !(data.ok || data.unsupported)) return null;
+  if (!data || !(data.ok || data.unsupported || data.unbalanced)) return null;
   const z = (v) => (Math.abs(v) < 5e-5 ? 0 : v); // below half the 0,1 mA display step: a blocked diode reads +0,0 mA, not red
   const sI = (a) => (a >= 0 ? "+" : "−") + fmtA(Math.abs(a));
   const sV = (v) => (v >= 0 ? "+" : "−") + fmtV(Math.abs(v));
@@ -9295,7 +9295,7 @@ function KirchhoffModal({ data, onClose }) {
       <div className="modal kirch-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Lois de Kirchhoff">
         <div className="modal-head"><div className="modal-title"><Sigma size={18} /> Les lois de Kirchhoff</div><button className="modal-close" onClick={onClose} aria-label="Fermer"><X size={18} /></button></div>
         <div className="modal-body">
-          {data.unsupported ? <p className="kirch-sub">Analyse non disponible pour ce circuit (composants non gérés : {data.unsupported.join(", ")}). Cette vérification gère les piles et sources, résistances et potentiomètres, ampoules, moteurs, fusibles, condensateurs, bobines, diodes, LED, relais, ampèremètres et wattmètres.</p> : <>
+          {data.unbalanced ? <p className="kirch-sub">Analyse non disponible : les courants calculés ne s'équilibrent pas aux nœuds, le calcul de ce circuit est trop imprécis.</p> : data.unsupported ? <p className="kirch-sub">Analyse non disponible pour ce circuit (composants non gérés : {data.unsupported.join(", ")}). Cette vérification gère les piles et sources alternatives, résistances et potentiomètres, ampoules, moteurs, fusibles, condensateurs, bobines, diodes, LED, relais, ampèremètres et wattmètres.</p> : <>
           <section className="kirch-sec">
             <h3 className="kirch-h">Loi des nœuds</h3>
             <p className="kirch-sub">En chaque nœud, tout le courant qui entre en ressort : la somme des courants est nulle (entrant compté +, sortant −).</p>

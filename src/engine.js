@@ -497,7 +497,7 @@ function solveCircuit(components, wires, tr) {
       nb: c.pins[1] !== undefined ? nodeOf(c.pins[1]) : null,
     };
   }
-  for (const c of components) result[c.id].pinNodes = c.pins.map(nodeOf); // na/nb name two pins only: kirchhoffAnalysis must see every pin a part touches
+  for (const c of components) result[c.id].pinNodes = c.pins.map(nodeOf); // na/nb name two pins only: the node of every pin, for the analyses that must see all a part touches
   const nodeVoltage = {};
   for (const r of roots) nodeVoltage[r] = Vk(r);
   return { ok: true, result, nodeVoltage, ref, shortCircuit, capV, indI, latch555 };
@@ -826,6 +826,9 @@ function kirchhoffAnalysis(components, sim, labelOf = (c) => c.name || c.type) {
     nodes.push({ V: Vof(n), terms, sum, junction: terms.length >= 3 });
   }
   nodes.sort((a, b) => (b.junction - a.junction) || (b.V - a.V));
+  // Σ I ≠ 0 means the currents are not trustworthy (a solve that did not converge, or round-off divided by a near-zero resistance): refuse rather than tick "≈ 0".
+  const Imax = Math.max(...nodes.flatMap((n) => n.terms.map((t) => Math.abs(t.inI))));
+  if (nodes.some((n) => !(Math.abs(n.sum) <= 1e-5 + 1e-3 * Imax))) return { ok: false, unbalanced: true }; // NaN refused too
   const uf = makeUF();
   const treeEdges = [], chords = [];
   branches.forEach((b, i) => { if (uf.find(b.na) !== uf.find(b.nb)) { uf.union(b.na, b.nb); treeEdges.push(i); } else chords.push(i); });
