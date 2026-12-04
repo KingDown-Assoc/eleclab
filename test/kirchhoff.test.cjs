@@ -25,4 +25,14 @@ module.exports = function (t, E) {
   const j = kl.ok && kl.nodes.find((n) => n.junction && n.terms.some((x) => x.label === "[R1]"));
   const I = j ? Object.fromEntries(j.terms.map((x) => [x.label, x.inI])) : {};
   t("Kirchhoff : R₁ entre dans la dérivation (+45 mA), R₂ et R₃ en sortent (−22,5 mA)", Math.abs(I["[R1]"] - 0.045) < 1e-6 && Math.abs(I["[R2]"] + 0.0225) < 1e-6 && Math.abs(I["[R3]"] + 0.0225) < 1e-6, I);
+
+  // Une LED en dérivation compte comme une branche ; un transistor est refusé plutôt que mal compté.
+  const lc = [{ id: "B", type: "battery", value: 9 }, { id: "R1", type: "resistor", value: 100 }, { id: "R2", type: "resistor", value: 200 }, { id: "D", type: "led" }];
+  const lw = [{ id: "1", a: "B:0", b: "R1:1" }, { id: "2", a: "R1:0", b: "R2:1" }, { id: "3", a: "R1:0", b: "D:0" }, { id: "4", a: "R2:0", b: "D:1" }, { id: "5", a: "D:1", b: "B:1" }];
+  const kd = E.kirchhoffAnalysis(lc, E.run(lc, lw), (c) => c.id);
+  t("Kirchhoff : LED en dérivation comptée (Σ I = 0, deux mailles)", kd.ok && kd.loops.length === 2 && kd.nodes.every((n) => Math.abs(n.sum) < 1e-6) && kd.nodes.some((n) => n.terms.some((x) => x.label === "D" && Math.abs(x.inI) > 1e-3)), kd.ok ? kd.nodes.map((n) => n.terms.map((x) => x.label + " " + x.inI.toFixed(4)).join(" | ")) : kd);
+  const tc = [{ id: "Bcc", type: "battery", value: 5 }, { id: "La", type: "lamp" }, { id: "Q", type: "npn" }, { id: "Rb", type: "resistor", value: 4700 }, { id: "Bb", type: "battery", value: 5 }, { id: "G", type: "ground" }];
+  const tw = [["Bcc:0", "La:1"], ["La:0", "Q:0"], ["Q:1", "Rb:0"], ["Rb:1", "Bb:0"], ["Q:2", "G:0"], ["Bcc:1", "G:0"], ["Bb:1", "G:0"]].map(([a, b], i) => ({ id: "t" + i, a, b }));
+  const kt = E.kirchhoffAnalysis(tc, E.run(tc, tw), (c) => c.id);
+  t("Kirchhoff : transistor refusé plutôt que mal compté", !kt.ok && Array.isArray(kt.unsupported) && kt.unsupported.join() === "Q", kt);
 };
