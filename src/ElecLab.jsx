@@ -8287,7 +8287,7 @@ export default function ElecLab() {
 
       <input ref={fileRef} type="file" accept="application/json,.json" style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; if (f) importJSON(f); e.target.value = ""; }} />
       {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
-      {openKirch && <KirchhoffModal data={kirchhoffAnalysis(components, sim)} onClose={() => setOpenKirch(false)} />}
+      {openKirch && <KirchhoffModal data={kirchhoffAnalysis(components, sim, (c) => compLabel(c, components))} onClose={() => setOpenKirch(false)} />}
       {bbEditor && arduinoComp && (
         <div className="modal-overlay" onClick={() => setBbEditor(false)}>
           <div className="modal ard-cours-sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Code Arduino">

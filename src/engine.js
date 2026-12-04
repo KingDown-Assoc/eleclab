@@ -790,8 +790,9 @@ function measureResistance(components, wires, mmId) {
   return { ok: true, R: R > 1e-9 && isFinite(R) ? R : (R <= 1e-9 ? 0 : Infinity) };
 }
 
-/* Kirchhoff's laws: current law (Σ I = 0) and voltage law (Σ U = 0). */
-function kirchhoffAnalysis(components, sim) {
+/* Kirchhoff's laws: current law (Σ I = 0) and voltage law (Σ U = 0).
+   labelOf(c) names a branch; the UI passes its compLabel (the engine has no UI name tables). */
+function kirchhoffAnalysis(components, sim, labelOf = (c) => c.name || c.type) {
   if (!sim || !sim.ok || sim.shortCircuit) return { ok: false };
   const isBranch = (c) => ["resistor", "pot", "motor", "lamp", "fuse", "battery", "acsource", "inductor", "capacitor", "ammeter", "wattmeter"].includes(c.type) || (c.type === "multimeter" && c.mode === "A");
   const Vof = (n) => (n === sim.ref ? 0 : (sim.nodeVoltage[n] ?? 0));
@@ -811,8 +812,8 @@ function kirchhoffAnalysis(components, sim) {
   for (const n of nodeIds) {
     const terms = [];
     for (const b of branches) {
-      if (b.na === n) terms.push({ label: compLabel(b.c, components), inI: intoNode(b.r, 0) });
-      if (b.nb === n) terms.push({ label: compLabel(b.c, components), inI: intoNode(b.r, 1) });
+      if (b.na === n) terms.push({ label: labelOf(b.c), inI: intoNode(b.r, 0) });
+      if (b.nb === n) terms.push({ label: labelOf(b.c), inI: intoNode(b.r, 1) });
     }
     if (terms.length < 2) continue;
     const sum = terms.reduce((s, t) => s + t.inI, 0);
@@ -833,7 +834,7 @@ function kirchhoffAnalysis(components, sim) {
     const seq = [{ e: ci, from: ch.na, to: ch.nb }];
     let cur = ch.nb, p = prev[cur];
     while (p) { seq.push({ e: p.e, from: cur, to: p.node }); cur = p.node; p = prev[cur]; }
-    const items = seq.map((s) => { const b = branches[s.e]; return { label: compLabel(b.c, components), drop: Vof(s.from) - Vof(s.to) }; });
+    const items = seq.map((s) => { const b = branches[s.e]; return { label: labelOf(b.c), drop: Vof(s.from) - Vof(s.to) }; });
     const sum = items.reduce((s, it) => s + it.drop, 0);
     loops.push({ items, sum });
   }
