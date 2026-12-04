@@ -24,6 +24,7 @@ const EXPORTS = [
   "clockTick", "hasDff", "isBusComp", "busPortVal", "gateCost",
   "findNetConflicts", "flattenChips", "compNet", "makeUF",
   "LOGIC_GATES", "LOGIC_TYPES", "BUS_W", "SEG7_MAP", "NAND_COST",
+  "acAnalysis", "freqResponse",
 ];
 
 let mod;
