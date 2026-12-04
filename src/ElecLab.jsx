@@ -9289,6 +9289,7 @@ function KirchhoffModal({ data, onClose }) {
   const z = (v) => (Math.abs(v) < 5e-7 ? 0 : v);
   const sI = (a) => (a >= 0 ? "+" : "−") + fmtA(Math.abs(a));
   const sV = (v) => (v >= 0 ? "+" : "−") + fmtV(Math.abs(v));
+  const zV = (v) => (Math.abs(v) < 5e-3 ? 0 : v); // below half the 0,01 V display step: no red "−0,00 V"
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal kirch-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Lois de Kirchhoff">
@@ -9308,12 +9309,12 @@ function KirchhoffModal({ data, onClose }) {
           </section>
           <section className="kirch-sec">
             <h3 className="kirch-h">Loi des mailles</h3>
-            <p className="kirch-sub">En faisant le tour d'une boucle fermée, la somme des tensions est nulle (montée d'un générateur comptée −, chute dans un récepteur +).</p>
+            <p className="kirch-sub">En faisant le tour d'une boucle fermée, la somme des tensions est nulle (dans le sens du tour, une chute de potentiel compte +, une montée −). Le tour est orienté pour que la pile qui débite compte + (la plus puissante s'il y en a plusieurs).</p>
             {data.loops.length === 0 ? <p className="muted-p">Aucune maille parcourue par un courant.</p> :
               data.loops.map((lp, i) => (
                 <div className="kirch-card" key={i}>
                   <div className="kirch-card-h">Maille {i + 1}</div>
-                  <div className="kirch-terms">{lp.items.map((it, j) => <span key={j} className={"kirch-term " + (it.drop >= 0 ? "pos" : "neg")}>{it.label} <b>{sV(z(it.drop))}</b></span>)}</div>
+                  <div className="kirch-terms">{lp.items.map((it, j) => <span key={j} className={"kirch-term " + (zV(it.drop) >= 0 ? "pos" : "neg")}>{it.label} <b>{sV(zV(it.drop))}</b></span>)}</div>
                   <div className="kirch-eq">Σ U = <b>{fmtV(Math.abs(z(lp.sum)))}</b> ≈ 0 <Check size={13} strokeWidth={3} /></div>
                 </div>
               ))}
