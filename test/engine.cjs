@@ -22,7 +22,7 @@ src = src.replace(/^\s*export\s*\{[^}]*\}\s*;?\s*$/gm, "");
 const EXPORTS = [
   "solveCircuit", "solveLogic", "simulate", "busSimulate", "busExpand",
   "clockTick", "hasDff", "isBusComp", "busPortVal", "gateCost",
-  "findNetConflicts", "flattenChips", "compNet", "makeUF",
+  "findNetConflicts", "flattenChips", "compNet", "makeUF", "kirchhoffAnalysis",
   "LOGIC_GATES", "LOGIC_TYPES", "BUS_W", "SEG7_MAP", "NAND_COST",
 ];
 

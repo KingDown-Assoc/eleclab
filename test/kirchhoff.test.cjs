@@ -1,0 +1,33 @@
+"use strict";
+/* Lois de Kirchhoff : analyse des nœuds et des mailles (non-régression #3). */
+module.exports = function (t, E) {
+  // Exemple « kirch » : pile → R₁ → (R₂ ∥ R₃), une dérivation et deux mailles.
+  const comps = [{ id: "B", type: "battery", value: 9 }, { id: "R1", type: "resistor", value: 100, name: "R₁" },
+    { id: "R2", type: "resistor", value: 200, name: "R₂" }, { id: "R3", type: "resistor", value: 200, name: "R₃" }];
+  const wires = [{ id: "1", a: "B:0", b: "R1:1" }, { id: "2", a: "R1:0", b: "R2:1" }, { id: "3", a: "R1:0", b: "R3:1" },
+    { id: "4", a: "R2:0", b: "R3:0" }, { id: "5", a: "R3:0", b: "B:1" }];
+  const sim = E.run(comps, wires);
+
+  // Appel de la mission m23 : sans libellé fourni.
+  const k = E.kirchhoffAnalysis(comps, sim);
+  t("Kirchhoff : dérivation détectée (mission m23)", k.ok && k.nodes.some((n) => n.junction), k.ok && k.nodes.map((n) => n.terms.length));
+  // Une branche sans courant visible (résistance pendante, ou 1 MΩ : 6 µA affichés 0,0 mA) ne fait pas une dérivation.
+  const fc = [...comps.slice(0, 3), { id: "R3", type: "resistor", value: 200 }], gc = [...comps.slice(0, 3), { id: "R3", type: "resistor", value: 1e6 }];
+  const fk = E.kirchhoffAnalysis(fc, E.run(fc, [{ id: "1", a: "B:0", b: "R1:1" }, { id: "2", a: "R1:0", b: "R2:1" }, { id: "3", a: "R2:0", b: "B:1" }, { id: "4", a: "R1:0", b: "R3:1" }]));
+  const gk = E.kirchhoffAnalysis(gc, E.run(gc, wires));
+  t("Kirchhoff : résistance pendante ou de 1 MΩ, pas de dérivation", fk.ok && gk.ok && fk.nodes.length > 0 && ![...fk.nodes, ...gk.nodes].some((n) => n.junction), fk.ok && gk.ok && [...fk.nodes, ...gk.nodes].map((n) => n.terms.map((x) => x.inI)));
+  t("Kirchhoff : Σ I = 0 à chaque nœud", k.ok && k.nodes.every((n) => Math.abs(n.sum) < 1e-6), k.ok && k.nodes.map((n) => n.sum));
+  t("Kirchhoff : Σ U = 0 sur les deux mailles", k.ok && k.loops.length === 2 && k.loops.every((l) => Math.abs(l.sum) < 1e-6), k.ok && k.loops.map((l) => l.sum));
+
+  // Appel de la modale : les libellés viennent de l'appelant (compLabel côté UI).
+  const kl = E.kirchhoffAnalysis(comps, sim, (c) => "[" + c.id + "]");
+  const terms = kl.ok ? kl.nodes.flatMap((n) => n.terms) : [], items = kl.ok ? kl.loops.flatMap((l) => l.items) : [];
+  t("Kirchhoff : libellés fournis par l'appelant", items.length > 0 && [...terms, ...items].every((x) => /^\[(B|R1|R2|R3)\]$/.test(x.label)), [...terms, ...items].map((x) => x.label));
+  const count = {}; terms.forEach((x) => { count[x.label] = (count[x.label] || 0) + 1; });
+  t("Kirchhoff : chaque branche à ses deux nœuds, une fois par maille", terms.length === 8 && Object.values(count).every((n) => n === 2) && kl.loops.every((l) => new Set(l.items.map((x) => x.label)).size === l.items.length), count);
+
+  // Convention de la modale : courant entrant compté +, sortant −.
+  const j = kl.ok && kl.nodes.find((n) => n.junction && n.terms.some((x) => x.label === "[R1]"));
+  const I = j ? Object.fromEntries(j.terms.map((x) => [x.label, x.inI])) : {};
+  t("Kirchhoff : R₁ entre dans la dérivation (+45 mA), R₂ et R₃ en sortent (−22,5 mA)", Math.abs(I["[R1]"] - 0.045) < 1e-6 && Math.abs(I["[R2]"] + 0.0225) < 1e-6 && Math.abs(I["[R3]"] + 0.0225) < 1e-6, I);
+};
