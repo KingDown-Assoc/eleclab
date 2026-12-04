@@ -497,6 +497,7 @@ function solveCircuit(components, wires, tr) {
       nb: c.pins[1] !== undefined ? nodeOf(c.pins[1]) : null,
     };
   }
+  for (const c of components) result[c.id].pinNodes = c.pins.map(nodeOf); // na/nb name two pins only: kirchhoffAnalysis must see every pin a part touches
   const nodeVoltage = {};
   for (const r of roots) nodeVoltage[r] = Vk(r);
   return { ok: true, result, nodeVoltage, ref, shortCircuit, capV, indI, latch555 };
@@ -795,9 +796,6 @@ function measureResistance(components, wires, mmId) {
 function kirchhoffAnalysis(components, sim, labelOf = (c) => c.name || c.type) {
   if (!sim || !sim.ok || sim.shortCircuit) return { ok: false };
   const isBranch = (c) => ["resistor", "pot", "motor", "lamp", "fuse", "battery", "acsource", "inductor", "capacitor", "ammeter", "wattmeter", "diode", "led", "zener", "relay"].includes(c.type) || (c.type === "multimeter" && c.mode === "A");
-  // Any other part carrying current (transistor, op-amp, sensor…) would silently break Σ I = 0: refuse rather than mislead.
-  const other = components.filter((c) => !isBranch(c) && !["voltmeter", "multimeter", "probe", "ground", "switch", "spdt", "node", "breadboard"].includes(c.type));
-  if (other.length) return { ok: false, unsupported: [...new Set(other.map(labelOf))] };
   const Vof = (n) => (n === sim.ref ? 0 : (sim.nodeVoltage[n] ?? 0));
   const branches = [];
   for (const c of components) {
@@ -806,8 +804,13 @@ function kirchhoffAnalysis(components, sim, labelOf = (c) => c.name || c.type) {
     if (r.na == null || r.nb == null || r.na === r.nb) continue;
     branches.push({ c, na: r.na, nb: r.nb, r });
   }
-  if (branches.length < 2) return { ok: false };
   const nodeIds = [...new Set(branches.flatMap((b) => [b.na, b.nb]))];
+  // A part set aside changes no current; on an analysed node, any other part (transistor, op-amp, sensor…) would silently break Σ I = 0: refuse.
+  // shortcut: without the solver's pinNodes (logic, mixed or running-Arduino simulation, chip) a part counts as wired in; upgrade if those solvers expose them.
+  const wired = (c) => { const pn = sim.result[c.id]?.pinNodes; return !pn || pn.some((n) => nodeIds.includes(n)); };
+  const other = components.filter((c) => !isBranch(c) && !["voltmeter", "multimeter", "probe", "ground", "switch", "spdt", "node", "breadboard"].includes(c.type) && wired(c));
+  if (other.length) return { ok: false, unsupported: [...new Set(other.map(labelOf))] };
+  if (branches.length < 2) return { ok: false };
   const nodes = [];
   // current leaving the component at pin idx = current entering the node;
   // uniform rule (battery, ammeter/wattmeter, passives): pin0 -> -I, pin1 -> +I, with I = res.current (pin0->pin1 direction)

@@ -35,4 +35,12 @@ module.exports = function (t, E) {
   const tw = [["Bcc:0", "La:1"], ["La:0", "Q:0"], ["Q:1", "Rb:0"], ["Rb:1", "Bb:0"], ["Q:2", "G:0"], ["Bcc:1", "G:0"], ["Bb:1", "G:0"]].map(([a, b], i) => ({ id: "t" + i, a, b }));
   const kt = E.kirchhoffAnalysis(tc, E.run(tc, tw), (c) => c.id);
   t("Kirchhoff : transistor refusé plutôt que mal compté", !kt.ok && Array.isArray(kt.unsupported) && kt.unsupported.join() === "Q", kt);
+
+  // Un transistor ou un Arduino posé à côté, sans fil vers le circuit, ne change aucun courant : l'analyse reste faite.
+  const iso = [...comps, { id: "Q", type: "npn" }, { id: "ARD", type: "arduino" }];
+  const ki = E.kirchhoffAnalysis(iso, E.run(iso, wires), (c) => c.id);
+  t("Kirchhoff : transistor et Arduino posés à côté, analyse faite", ki.ok && ki.nodes.some((n) => n.junction) && ki.loops.length === 2, ki);
+  const kq = E.kirchhoffAnalysis(iso, E.run(iso, [...wires, { id: "q", a: "Q:1", b: "R1:0" }]), (c) => c.id);
+  const ka = E.kirchhoffAnalysis(iso, E.run(iso, [...wires, { id: "g", a: "ARD:gnd", b: "B:1" }]), (c) => c.id);
+  t("Kirchhoff : transistor ou Arduino branché sur le circuit, refusé (seul)", kq.unsupported?.join() === "Q" && ka.unsupported?.join() === "ARD", [kq, ka]);
 };
