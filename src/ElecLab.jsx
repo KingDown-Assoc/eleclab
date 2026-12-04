@@ -163,7 +163,7 @@ function pinOutCurrent(c, res, idx) {
   if (c.type === "nmos" || c.type === "pmos") { const i = res.id || 0; return idx === 0 ? -i : idx === 2 ? i : 0; }
   if (c.type === "opamp") { return idx === 2 ? -(res.current || 0) : 0; }
   if (c.type === "isource") { const I = res.current || 0; return idx === 0 ? I : -I; }
-  if (["resistor", "lamp", "ammeter", "pot", "motor", "fuse", "capacitor", "inductor", "wattmeter", "diode", "led", "zener"].includes(c.type)) {
+  if (["resistor", "lamp", "ldr", "thermistor", "ammeter", "pot", "motor", "fuse", "capacitor", "inductor", "wattmeter", "diode", "led", "zener"].includes(c.type)) {
     const i01 = res.current; // courant pin0 -> pin1 à travers le composant
     return idx === 0 ? -i01 : i01;
   }
