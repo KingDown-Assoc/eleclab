@@ -843,7 +843,17 @@ function kirchhoffAnalysis(components, sim, labelOf = (c) => c.name || c.type) {
     const seq = [{ e: ci, from: ch.na, to: ch.nb }];
     let cur = ch.nb, p = prev[cur];
     while (p) { seq.push({ e: p.e, from: cur, to: p.node }); cur = p.node; p = prev[cur]; }
-    const items = seq.map((s) => { const b = branches[s.e]; return { label: labelOf(b.c), drop: Vof(s.from) - Vof(s.to) }; });
+    // Walk the loop against the current of its most powerful delivering pile (P = U·I < 0), else of its chord, else of
+    // its largest current. A current under a millionth of the loop's largest counts as 0 (GMIN leaks ~nA), so that µA
+    // circuits (MΩ resistors) keep their orientation. That pile reads +E and the receivers it feeds −U, as in lesson l24
+    // (9 − 4 − U₂ = 0), whatever the wiring or placement order.
+    const I = (s) => branches[s.e].r.current, P = (s) => (["battery", "acsource"].includes(branches[s.e].c.type) ? branches[s.e].r.voltage * I(s) : 0);
+    const eps = 1e-6 * Math.max(...seq.map((s) => Math.abs(I(s))));
+    const gen = seq.filter((s) => P(s) < 0 && Math.abs(I(s)) >= eps);
+    const ref = gen.length ? gen.reduce((a, s) => (P(s) < P(a) ? s : a)) : Math.abs(I(seq[0])) >= eps ? seq[0] : seq.reduce((a, s) => (Math.abs(I(s)) > Math.abs(I(a)) ? s : a));
+    const rb = branches[ref.e], dir = Math.abs(rb.r.current) < eps || (ref.from === rb.na) !== (rb.r.current > 0) ? 1 : -1;
+    const walk = dir > 0 ? seq : [seq[0], ...seq.slice(1).reverse()];
+    const items = walk.map((s) => { const b = branches[s.e]; return { label: labelOf(b.c), drop: dir * (Vof(s.from) - Vof(s.to)) }; });
     const sum = items.reduce((s, it) => s + it.drop, 0);
     loops.push({ items, sum });
   }
