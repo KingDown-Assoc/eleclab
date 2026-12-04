@@ -8,6 +8,7 @@ import {
   Square, CircleDot, Usb, Sun, Moon, Thermometer, Volume2,
 } from "lucide-react";
 
+import { sanitizeCircuit } from "./engine.js";
 import { solveArduino, BUS_W, LOGIC_GATES, SEG7_MAP, acAnalysis, batRint, busSimulate, clockTick, compNet, dcSweep, findNetConflicts, flattenChips, freqResponse, gateCost, hasBridge, hasDff, isBusComp, kirchhoffAnalysis, makeUF, maxPower, measureResistance, powerBudget, simulate, solveACNodes, solveCircuit, solveMixed, stepResponse, thevenin } from "./engine.js";
 
 /* ============================================================
@@ -4324,11 +4325,34 @@ const store = (() => {
   };
 })();
 const CIRCUITS_KEY = "eleclab:circuits";
-function loadCircuits() { try { return JSON.parse(store.get(CIRCUITS_KEY) || "[]"); } catch (e) { return []; } }
-function saveCircuits(list) { store.set(CIRCUITS_KEY, JSON.stringify(list)); }
+let hiddenCircuits = []; // stored entries loadCircuits refused: written back as they are, so a save never erases them
+function loadCircuits() {
+  try {
+    const list = JSON.parse(store.get(CIRCUITS_KEY) || "[]");
+    hiddenCircuits = [];
+    // each entry needs a text id and name (list key, label) and a circuit that passes the import check
+    return (Array.isArray(list) ? list : []).flatMap((e) => {
+      let s = null; try { s = sanitizeCircuit(e); } catch (_) {} // hidden, not lost: the outer catch would empty the list and the next save erase it
+      if (s && typeof e.id === "string" && typeof e.name === "string") return [{ ...e, ...s }];
+      hiddenCircuits.push(e); return [];
+    });
+  } catch (e) { return []; }
+}
+function saveCircuits(list) {
+  let text; try { text = JSON.stringify([...list, ...hiddenCircuits]); } catch (e) {
+    // a hidden entry too deep for this browser's JSON.stringify would fail every save: the stored list is kept as it was under another key
+    store.set(CIRCUITS_KEY + "-refused", store.get(CIRCUITS_KEY)); hiddenCircuits = []; text = JSON.stringify(list);
+  }
+  store.set(CIRCUITS_KEY, text);
+}
 function loadProgress() { try { return JSON.parse(store.get("eleclab:progress") || "{}"); } catch (e) { return {}; } }
 function saveProgress(p) { store.set("eleclab:progress", JSON.stringify(p)); }
-function loadWork() { try { return JSON.parse(store.get("eleclab:work") || "null"); } catch (e) { return null; } }
+function loadWork() {
+  const raw = store.get("eleclab:work"); let w = null;
+  try { w = sanitizeCircuit(JSON.parse(raw || "null")); } catch (e) {}
+  if (raw && !w) store.set("eleclab:work-refused", raw); // kept aside: the autosave is about to overwrite it with an empty circuit
+  return w;
+}
 function saveWork(w) { store.set("eleclab:work", JSON.stringify(w)); }
 
 /* ============================================================
@@ -6987,11 +7011,12 @@ const ARD_KINDS = { led: 1, button: 1, pot: 1, ldr: 1, ntc: 1, buzzer: 1, rgb: 1
 // Sanitize an imported parts array: keep known kinds, ensure ids, coerce numeric fields.
 function ardSanitizeParts(arr) {
   if (!Array.isArray(arr)) return [];
-  return arr.filter((p) => p && ARD_KINDS[p.kind]).map((p, i) => {
+  return arr.filter((p) => p && ARD_KINDS[p.kind] === 1).map((p, i) => { // === 1: "constructor" inherits a truthy value
     const q = { ...p };
-    if (!q.id) q.id = "ap" + Math.random().toString(36).slice(2, 7) + i;
+    if (typeof q.id !== "string" || !q.id) q.id = "ap" + Math.random().toString(36).slice(2, 7) + i;
     ["pin", "r", "g", "b", "value", "temp", "dist"].forEach((k) => { if (q[k] != null) q[k] = Number(q[k]) || 0; });
     if (q.pressed != null) q.pressed = !!q.pressed;
+    if (q.kind === "led" && typeof q.color !== "string") q.color = "#ff5a52";
     return q;
   });
 }
@@ -7370,7 +7395,7 @@ export default function ElecLab() {
     const parent = {}; const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
     const add = (x) => { if (parent[x] === undefined) parent[x] = x; };
     for (const w of wires) { add(w.a); add(w.b); const ra = find(w.a), rb = find(w.b); if (ra !== rb) parent[ra] = rb; }
-    const net = {}; for (const w of wires) net[w.id] = find(w.a); return net;
+    const net = Object.create(null); for (const w of wires) net[w.id] = find(w.a); return net; // wire ids come from imports too ("__proto__")
   }, [wires]);
 
   useEffect(() => {
@@ -7414,10 +7439,9 @@ export default function ElecLab() {
     if (!m) return;
     try {
       const json = decodeURIComponent(escape(atob(m[1])));
-      const d = JSON.parse(json);
-      if (Array.isArray(d.components) && Array.isArray(d.wires)) {
-        const comps = d.components.map((c) => ({ ...c })), wrs = d.wires.map((w) => ({ ...w }));
-        bumpIds(comps, wrs); setComponents(comps); setWires(wrs);
+      const d = sanitizeCircuit(JSON.parse(json));
+      if (d) {
+        bumpIds(d.components, d.wires); setComponents(d.components); setWires(d.wires);
         setToast({ title: "Circuit chargé depuis le lien", good: true });
       }
     } catch (e) {}
@@ -7534,7 +7558,8 @@ export default function ElecLab() {
     setWires((ws) => ws.filter((x) => { const ai = x.a.split("#")[0].split(":")[0], bi = x.b.split("#")[0].split(":")[0]; const touches = (ai === id || bi === id); return clearAll ? !touches : !(x.bus && touches); }));
   }
   function bumpIds(comps, wrs) {
-    let mx = 0; const grab = (id) => { const n = parseInt(String(id).replace(/\D/g, ""), 10); if (n > mx) mx = n; };
+    // n < 1e15: past that, idRef.current++ loses float precision and every new part would get the same id
+    let mx = 0; const grab = (id) => { const n = parseInt(String(id).replace(/\D/g, ""), 10); if (n > mx && n < 1e15) mx = n; };
     comps.forEach((c) => grab(c.id)); (wrs || []).forEach((w) => grab(w.id)); idRef.current = mx + 1;
   }
   function addComponent(type, defaults) {
@@ -7579,6 +7604,8 @@ export default function ElecLab() {
     const ALLOWED = new Set([...LOGIC_GATES, "high", "low", "chip"]);
     const bad = inside.find((c) => !ALLOWED.has(c.type));
     if (bad) { setToast({ title: "On ne peut encapsuler que de la logique combinatoire : portes, constantes (0/1) et blocs déjà créés — ni entrées/sorties, ni mémoire, ni bus." }); return; }
+    const depth = (c) => (c.type === "chip" && Array.isArray(c.def?.comps) ? 1 + Math.max(0, ...c.def.comps.map(depth)) : 0);
+    if (Math.max(0, ...inside.map(depth)) >= 100) { setToast({ title: "Pas plus de 100 blocs imbriqués : au-delà, le circuit ne pourrait plus être rechargé." }); return; } // sanitizeCircuit's limit
     const base = (pin) => pin.split(/[:#]/)[0];
     const internalW = wires.filter((w) => ids.has(base(w.a)) && ids.has(base(w.b)));
     const crossing = wires.filter((w) => ids.has(base(w.a)) !== ids.has(base(w.b)));
@@ -7820,10 +7847,9 @@ export default function ElecLab() {
     const r = new FileReader();
     r.onload = () => {
       try {
-        const d = JSON.parse(r.result);
-        if (Array.isArray(d.components) && Array.isArray(d.wires)) {
-          const comps = d.components.map((c) => ({ ...c })), wrs = d.wires.map((w) => ({ ...w }));
-          bumpIds(comps, wrs); setComponents(comps); setWires(wrs); setSelected(null); setCircuitsOpen(false); setMobileSheet(null);
+        const d = sanitizeCircuit(JSON.parse(r.result));
+        if (d) {
+          bumpIds(d.components, d.wires); setComponents(d.components); setWires(d.wires); setSelected(null); setCircuitsOpen(false); setMobileSheet(null);
           setToast({ title: "Circuit importé", good: true });
         } else setToast({ title: "Fichier non reconnu" });
       } catch (e) { setToast({ title: "Fichier illisible" }); }
