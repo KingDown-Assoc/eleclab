@@ -865,7 +865,7 @@ const MISSIONS = [
     goal: "Construis un circuit avec une dérivation (un courant qui se sépare en deux), puis ouvre « Vérifier les lois de Kirchhoff » dans le tableau de bord pour voir, au nœud, que les courants se somment à zéro. Charge l'exemple si tu veux une base toute prête.",
     hint: "Il te faut un nœud où trois fils se rejoignent (par exemple une résistance qui alimente deux résistances en parallèle). Le bouton « Vérifier les lois de Kirchhoff » (tableau de bord, circuit fermé) décompose chaque nœud et chaque maille.",
     explanation: "À un nœud, le courant entrant se répartit sans rien perdre (loi des nœuds : Σ I = 0). Sur chaque maille, les tensions s'additionnent à zéro (loi des mailles : Σ U = 0). Ces deux lois suffisent à résoudre tout circuit.",
-    check: ({ comps, sim }) => { const k = kirchhoffAnalysis(comps, sim); return k.ok && k.nodes.some((n) => n.junction); } },
+    check: ({ comps, sim, kirchOpen }) => { if (!kirchOpen) return false; const k = kirchhoffAnalysis(comps, sim); return k.ok && k.nodes.some((n) => n.junction); } },
 
   { id: "q4", chapter: "Mesurer", title: "Devine : le potentiel de la masse", short: "Prédis le résultat.",
     goal: "On choisit la masse (le symbole de terre ⏚) comme point de référence d'un circuit. À ton avis, quel potentiel lui attribue-t-on ?",
@@ -7456,11 +7456,19 @@ export default function ElecLab() {
   }, [size]);
 
   useEffect(() => {
-    const ctx = { comps: components, wires, sim: staticSim };
+    const ctx = { comps: components, wires, sim: staticSim, kirchOpen: openKirch };
     const passes = (m) => { try { return m.check(ctx); } catch (e) { return false; } };
     const newly = ALL_MISSIONS.filter((m) => m.check && !completed.includes(m.id) && (!m.activeOnly || m.id === activeMission) && passes(m));
     if (newly.length) { setCompleted((p) => [...p, ...newly.map((m) => m.id).filter((id) => !p.includes(id))]); setToast({ title: "Mission réussie : " + newly[newly.length - 1].title, good: true }); }
-  }, [staticSim, components, wires, completed, activeMission]);
+  }, [staticSim, components, wires, completed, activeMission, openKirch]);
+
+  // Undo or delete under the modal can leave nothing to analyse: close it, or it would reappear on its own
+  // and validate m23 without a click (an unsupported circuit stays open, the modal says why).
+  useEffect(() => {
+    if (!openKirch) return;
+    const k = kirchhoffAnalysis(components, sim);
+    if (!k.ok && !k.unsupported) setOpenKirch(false);
+  }, [openKirch, components, sim]);
 
   const celebratedRef = useRef(MISSIONS.every((m) => (boot.prog.completed || []).includes(m.id)));
   useEffect(() => {
@@ -9617,7 +9625,7 @@ const CSS = `
 .dot.grey{background:var(--wire);}
 
 /* toast */
-.toast{position:fixed; bottom:24px; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:12px; padding:13px 18px 13px 14px; border-radius:14px; background:linear-gradient(180deg,#141c2b,#0d1320); border:1px solid var(--line-2); box-shadow:0 12px 40px rgba(0,0,0,.5); z-index:60; max-width:92vw; animation:toastIn .4s cubic-bezier(.2,1.2,.4,1) both;}
+.toast{position:fixed; bottom:24px; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:12px; padding:13px 18px 13px 14px; border-radius:14px; background:linear-gradient(180deg,#141c2b,#0d1320); border:1px solid var(--line-2); box-shadow:0 12px 40px rgba(0,0,0,.5); z-index:90; pointer-events:none; max-width:92vw; animation:toastIn .4s cubic-bezier(.2,1.2,.4,1) both;}
 .toast.good{background:linear-gradient(180deg,#10261c,#0c1c15); border-color:rgba(58,210,154,.5);}
 .toast-ic{width:32px; height:32px; flex:0 0 auto; border-radius:10px; display:grid; place-items:center; color:var(--muted); background:rgba(255,255,255,.06);}
 .toast.good .toast-ic{color:#062014; background:linear-gradient(150deg,#42e0a4,#1fae79);}
