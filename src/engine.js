@@ -497,6 +497,7 @@ function solveCircuit(components, wires, tr) {
       nb: c.pins[1] !== undefined ? nodeOf(c.pins[1]) : null,
     };
   }
+  for (const c of components) result[c.id].pinNodes = c.pins.map(nodeOf); // na/nb name two pins only: the node of every pin, for the analyses that must see all a part touches
   const nodeVoltage = {};
   for (const r of roots) nodeVoltage[r] = Vk(r);
   return { ok: true, result, nodeVoltage, ref, shortCircuit, capV, indI, latch555 };
@@ -794,7 +795,7 @@ function measureResistance(components, wires, mmId) {
    labelOf(c) names a branch; the UI passes its compLabel (the engine has no UI name tables). */
 function kirchhoffAnalysis(components, sim, labelOf = (c) => c.name || c.type) {
   if (!sim || !sim.ok || sim.shortCircuit) return { ok: false };
-  const isBranch = (c) => ["resistor", "pot", "motor", "lamp", "fuse", "battery", "acsource", "inductor", "capacitor", "ammeter", "wattmeter"].includes(c.type) || (c.type === "multimeter" && c.mode === "A");
+  const isBranch = (c) => ["resistor", "pot", "motor", "lamp", "fuse", "battery", "acsource", "inductor", "capacitor", "ammeter", "wattmeter", "diode", "led", "zener", "relay"].includes(c.type) || (c.type === "multimeter" && c.mode === "A");
   const Vof = (n) => (n === sim.ref ? 0 : (sim.nodeVoltage[n] ?? 0));
   const branches = [];
   for (const c of components) {
@@ -803,8 +804,13 @@ function kirchhoffAnalysis(components, sim, labelOf = (c) => c.name || c.type) {
     if (r.na == null || r.nb == null || r.na === r.nb) continue;
     branches.push({ c, na: r.na, nb: r.nb, r });
   }
-  if (branches.length < 2) return { ok: false };
   const nodeIds = [...new Set(branches.flatMap((b) => [b.na, b.nb]))];
+  // A part set aside changes no current; on an analysed node, any other part (transistor, op-amp, sensor…) would silently break Σ I = 0: refuse.
+  // shortcut: without the solver's pinNodes (logic, mixed or running-Arduino simulation, chip) a part counts as wired in; upgrade if those solvers expose them.
+  const wired = (c) => { const pn = sim.result[c.id]?.pinNodes; return !pn || pn.some((n) => nodeIds.includes(n)); };
+  const other = components.filter((c) => !isBranch(c) && !["voltmeter", "multimeter", "probe", "ground", "switch", "spdt", "node", "breadboard"].includes(c.type) && wired(c));
+  if (other.length) return { ok: false, unsupported: [...new Set(other.map(labelOf))] };
+  if (branches.length < 2) return { ok: false };
   const nodes = [];
   // current leaving the component at pin idx = current entering the node;
   // uniform rule (battery, ammeter/wattmeter, passives): pin0 -> -I, pin1 -> +I, with I = res.current (pin0->pin1 direction)
@@ -820,6 +826,9 @@ function kirchhoffAnalysis(components, sim, labelOf = (c) => c.name || c.type) {
     nodes.push({ V: Vof(n), terms, sum, junction: terms.length >= 3 });
   }
   nodes.sort((a, b) => (b.junction - a.junction) || (b.V - a.V));
+  // Σ I ≠ 0 means the currents are not trustworthy (a solve that did not converge, or round-off divided by a near-zero resistance): refuse rather than tick "≈ 0".
+  const Imax = Math.max(...nodes.flatMap((n) => n.terms.map((t) => Math.abs(t.inI))));
+  if (nodes.some((n) => !(Math.abs(n.sum) <= 1e-5 + 1e-3 * Imax))) return { ok: false, unbalanced: true }; // NaN refused too
   const uf = makeUF();
   const treeEdges = [], chords = [];
   branches.forEach((b, i) => { if (uf.find(b.na) !== uf.find(b.nb)) { uf.union(b.na, b.nb); treeEdges.push(i); } else chords.push(i); });

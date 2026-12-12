@@ -51,6 +51,7 @@ const TYPE_LABELS = {
   nmos: { base: "Transistor MOS N", short: "N" },
   pmos: { base: "Transistor MOS P", short: "P" },
   chip: { base: "Bloc", short: "blk" },
+  arduino: { base: "Arduino", short: "ARD" },
   breadboard: { base: "Breadboard", short: "bb" },
   in: { base: "Entrée", short: "IN" },
   out: { base: "Sortie", short: "OUT" },
@@ -9285,8 +9286,8 @@ function LessonModal({ lesson, onClose, onLoadExample, flowMode, level, onLevel,
 }
 
 function KirchhoffModal({ data, onClose }) {
-  if (!data || !data.ok) return null;
-  const z = (v) => (Math.abs(v) < 5e-7 ? 0 : v);
+  if (!data || !(data.ok || data.unsupported || data.unbalanced)) return null;
+  const z = (v) => (Math.abs(v) < 5e-5 ? 0 : v); // below half the 0,1 mA display step: a blocked diode reads +0,0 mA, not red
   const sI = (a) => (a >= 0 ? "+" : "−") + fmtA(Math.abs(a));
   const sV = (v) => (v >= 0 ? "+" : "−") + fmtV(Math.abs(v));
   return (
@@ -9294,6 +9295,7 @@ function KirchhoffModal({ data, onClose }) {
       <div className="modal kirch-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Lois de Kirchhoff">
         <div className="modal-head"><div className="modal-title"><Sigma size={18} /> Les lois de Kirchhoff</div><button className="modal-close" onClick={onClose} aria-label="Fermer"><X size={18} /></button></div>
         <div className="modal-body">
+          {data.unbalanced ? <p className="kirch-sub">Analyse non disponible : les courants calculés ne s'équilibrent pas aux nœuds, le calcul de ce circuit est trop imprécis.</p> : data.unsupported ? <p className="kirch-sub">Analyse non disponible pour ce circuit (composants non gérés : {data.unsupported.join(", ")}). Cette vérification gère les piles et sources alternatives, résistances et potentiomètres, ampoules, moteurs, fusibles, condensateurs, bobines, diodes, LED, relais, ampèremètres et wattmètres.</p> : <>
           <section className="kirch-sec">
             <h3 className="kirch-h">Loi des nœuds</h3>
             <p className="kirch-sub">En chaque nœud, tout le courant qui entre en ressort : la somme des courants est nulle (entrant compté +, sortant −).</p>
@@ -9301,7 +9303,7 @@ function KirchhoffModal({ data, onClose }) {
               data.nodes.map((nd, i) => (
                 <div className="kirch-card" key={i}>
                   <div className="kirch-card-h">{nd.junction ? "Nœud (dérivation)" : "Nœud"} · {fmtVsig(nd.V)}</div>
-                  <div className="kirch-terms">{nd.terms.map((t, j) => <span key={j} className={"kirch-term " + (t.inI >= 0 ? "pos" : "neg")}>{t.label} <b>{sI(z(t.inI))}</b></span>)}</div>
+                  <div className="kirch-terms">{nd.terms.map((t, j) => <span key={j} className={"kirch-term " + (z(t.inI) >= 0 ? "pos" : "neg")}>{t.label} <b>{sI(z(t.inI))}</b></span>)}</div>
                   <div className="kirch-eq">Σ I = <b>{fmtA(Math.abs(z(nd.sum)))}</b> ≈ 0 <Check size={13} strokeWidth={3} /></div>
                 </div>
               ))}
@@ -9318,6 +9320,7 @@ function KirchhoffModal({ data, onClose }) {
                 </div>
               ))}
           </section>
+          </>}
         </div>
       </div>
     </div>
