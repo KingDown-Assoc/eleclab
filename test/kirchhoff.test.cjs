@@ -11,6 +11,11 @@ module.exports = function (t, E) {
   // Appel de la mission m23 : sans libellé fourni.
   const k = E.kirchhoffAnalysis(comps, sim);
   t("Kirchhoff : dérivation détectée (mission m23)", k.ok && k.nodes.some((n) => n.junction), k.ok && k.nodes.map((n) => n.terms.length));
+  // Une branche sans courant visible (résistance pendante, ou 1 MΩ : 6 µA affichés 0,0 mA) ne fait pas une dérivation.
+  const fc = [...comps.slice(0, 3), { id: "R3", type: "resistor", value: 200 }], gc = [...comps.slice(0, 3), { id: "R3", type: "resistor", value: 1e6 }];
+  const fk = E.kirchhoffAnalysis(fc, E.run(fc, [{ id: "1", a: "B:0", b: "R1:1" }, { id: "2", a: "R1:0", b: "R2:1" }, { id: "3", a: "R2:0", b: "B:1" }, { id: "4", a: "R1:0", b: "R3:1" }]));
+  const gk = E.kirchhoffAnalysis(gc, E.run(gc, wires));
+  t("Kirchhoff : résistance pendante ou de 1 MΩ, pas de dérivation", fk.ok && gk.ok && fk.nodes.length > 0 && ![...fk.nodes, ...gk.nodes].some((n) => n.junction), fk.ok && gk.ok && [...fk.nodes, ...gk.nodes].map((n) => n.terms.map((x) => x.inI)));
   t("Kirchhoff : Σ I = 0 à chaque nœud", k.ok && k.nodes.every((n) => Math.abs(n.sum) < 1e-6), k.ok && k.nodes.map((n) => n.sum));
   t("Kirchhoff : Σ U = 0 sur les deux mailles", k.ok && k.loops.length === 2 && k.loops.every((l) => Math.abs(l.sum) < 1e-6), k.ok && k.loops.map((l) => l.sum));
 
