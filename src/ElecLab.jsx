@@ -5160,9 +5160,9 @@ function SweepModal({ components, wires, onClose }) {
   let yMin = Math.min(0, ...ys), yMax = Math.max(0, ...ys);
   if (!(isFinite(yMin) && isFinite(yMax)) || yMin === yMax) { yMin = (isFinite(yMin) ? yMin : 0) - 1; yMax = (isFinite(yMax) ? yMax : 0) + 1; }
   const W = 470, H = 246, pL = 56, pR = 14, pT = 14, pB = 30, pw = W - pL - pR, ph = H - pT - pB;
-  const X = (x) => pL + ((x - fromN) / (toN - fromN)) * pw;
-  const Y = (y) => pT + (1 - (y - yMin) / (yMax - yMin)) * ph;
-  const poly = pts.map((p) => X(p.x) + "," + Y(p.y)).join(" ");
+  const xAt = (x) => pL + ((x - fromN) / (toN - fromN)) * pw;
+  const yAt = (y) => pT + (1 - (y - yMin) / (yMax - yMin)) * ph;
+  const poly = pts.map((p) => xAt(p.x) + "," + yAt(p.y)).join(" ");
   const yFmt = (y) => outKind === "I" ? fmtA(y) : outKind === "P" ? fmtP(y) : fmtV(y);
   const outComp = components.find((c) => c.id === outId);
   return (
@@ -5179,13 +5179,13 @@ function SweepModal({ components, wires, onClose }) {
           </div>
           <svg className="sweep-plot" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet">
             <rect x={pL} y={pT} width={pw} height={ph} className="scope-bg" rx={6} />
-            {Y(0) >= pT && Y(0) <= pT + ph && <line x1={pL} y1={Y(0)} x2={pL + pw} y2={Y(0)} className="scope-zero" />}
+            {yAt(0) >= pT && yAt(0) <= pT + ph && <line x1={pL} y1={yAt(0)} x2={pL + pw} y2={yAt(0)} className="scope-zero" />}
             {pts.length > 1 && <polyline points={poly} fill="none" stroke="var(--amber)" strokeWidth={2} />}
             <text x={pL} y={H - 9} className="scope-lbl" textAnchor="start">{nf(fromN, 2) + (swept.unit || "")}</text>
             <text x={pL + pw} y={H - 9} className="scope-lbl" textAnchor="end">{nf(toN, 2) + (swept.unit || "")}</text>
             <text x={pL + pw / 2} y={H - 9} className="scope-lbl" textAnchor="middle">{swept.label}</text>
-            <text x={pL - 7} y={Y(yMax) + 4} className="scope-lbl" textAnchor="end">{yFmt(yMax)}</text>
-            <text x={pL - 7} y={Y(yMin) + 4} className="scope-lbl" textAnchor="end">{yFmt(yMin)}</text>
+            <text x={pL - 7} y={yAt(yMax) + 4} className="scope-lbl" textAnchor="end">{yFmt(yMax)}</text>
+            <text x={pL - 7} y={yAt(yMin) + 4} className="scope-lbl" textAnchor="end">{yFmt(yMin)}</text>
           </svg>
           <p className="hint-line">Trace {outKind === "I" ? "le courant" : outKind === "P" ? "la puissance" : "la tension"} de « {compLabel(outComp, components)} » en fonction du paramètre. Pour une caractéristique I-V, balaie une source en mesurant le courant d'une diode/LED/Zener ; pour une caractéristique de transfert, balaie l'entrée en mesurant la sortie ; ou trace P en fonction d'une résistance.</p>
         </div>
