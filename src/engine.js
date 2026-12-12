@@ -144,7 +144,7 @@ function solveCircuit(components, wires, tr) {
   vsources.forEach((s, k) => {
     const row = N + k;
     const pi = kidx(s.pKey), ni = kidx(s.nKey);
-    if (pi === ni) shortCircuit = true;
+    if (pi === ni && (s.c.type === "battery" || s.c.type === "acsource")) shortCircuit = true; // a meter with both leads on one node is bypassed: it reads 0 A
     if (pi >= 0) { A[pi][row] += 1; A[row][pi] += 1; }
     if (ni >= 0) { A[ni][row] -= 1; A[row][ni] -= 1; }
     b[row] = s.E;
@@ -652,7 +652,7 @@ function acAnalysis(components, wires, opts = {}) {
   const src = acs[0];
   const Vin = Math.max(Math.abs(src.value || 0), 1e-9);
   let outA = null, outB = null, outLabel = "";
-  const vm = components.find((c) => c.type === "voltmeter" || (c.type === "multimeter" && c.mode === "V"));
+  const vm = components.find((c) => c.type === "voltmeter" || (c.type === "multimeter" && (c.mode || "V") === "V"));
   const probe = components.find((c) => c.type === "probe");
   if (opts.outA && opts.outB) { outA = opts.outA; outB = opts.outB; outLabel = opts.outLabel || "sortie"; }
   else if (vm) { outA = vm.pins[0]; outB = vm.pins[1]; outLabel = "voltmètre"; }
@@ -861,9 +861,10 @@ function kirchhoffAnalysis(components, sim, labelOf = (c) => c.name || c.type) {
   return { ok: true, nodes: nodes.slice(0, 8), loops };
 }
 
+// Copy every field the solvers read and the inspector sets: a dropped one silently falls back to its default.
 const compNet = (components, override = {}) =>
   components.map((c) => ({
-    id: c.id, type: c.type, value: c.value, rInt: c.rInt, freq: c.freq, q: c.q, light: c.light, temp: c.temp,
+    id: c.id, type: c.type, value: c.value, rInt: c.rInt, freq: c.freq, q: c.q, light: c.light, temp: c.temp, mode: c.mode, coilR: c.coilR, name: c.name,
     state: override[c.id]?.state ?? c.state,
     pins: c.type === "ground" || c.type === "in" || c.type === "out" || c.type === "clock" || c.type === "high" || c.type === "low" || c.type === "probe" ? [c.id + ":0"]
       : c.type === "not" ? [c.id + ":0", c.id + ":1"]

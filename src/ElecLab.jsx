@@ -6189,7 +6189,7 @@ function diagnose(components, wires, sim) {
   const b = bats[0];
 
   const samePair = (c1, c2) => { const r1 = sim.result?.[c1.id], r2 = sim.result?.[c2.id]; if (!r1 || !r2 || r1.nb == null || r2.nb == null) return false; return [r1.na, r1.nb].sort().join("|") === [r2.na, r2.nb].sort().join("|"); };
-  if (sim.ok && comps.some((c) => c.type === "ammeter" && bats.some((bb) => samePair(c, bb)))) {
+  if (sim.ok && comps.some((c) => (c.type === "ammeter" || (c.type === "multimeter" && c.mode === "A")) && bats.some((bb) => samePair(c, bb)))) {
     out.push({ level: "error", msg: "L'ampèremètre est branché en parallèle : comme c'est presque un fil, il court-circuite la pile. Il se branche en série." });
     return out;
   }
