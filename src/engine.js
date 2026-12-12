@@ -248,7 +248,7 @@ function solveCircuit(components, wires, tr) {
 
   const VT = 0.02585;
   const nlEls = components.filter((c) => c.type === "diode" || c.type === "led" || c.type === "zener" || c.type === "npn" || c.type === "nmos" || c.type === "pmos" || c.type === "opamp");
-  let x;
+  let x, converged = true;
   if (!nlEls.length) {
     x = solveLinear(A, b);
   } else {
@@ -355,7 +355,11 @@ function solveCircuit(components, wires, tr) {
           const o = opMap[c.id];
           const np = kidx(o.p), nn = kidx(o.n);
           const Vp = np < 0 ? 0 : xi[np], Vn = nn < 0 ? 0 : xi[nn];
-          const nvd = Vp - Vn;
+          let nvd = Vp - Vn; const lin = o.Vsat / 1e5, ov = st[c.id].vd;
+          const flip = Math.abs(ov) > 3 * lin && Math.sign(nvd) !== Math.sign(ov);
+          // A saturated tanh has zero slope: two flips in a row is a rail-to-rail cycle, restart from the linear region.
+          if (flip && st[c.id].flip) nvd = Math.sign(nvd) * Math.min(Math.abs(nvd), 0.5 * lin);
+          st[c.id].flip = flip;
           maxdv = Math.max(maxdv, Math.abs(nvd - st[c.id].vd));
           st[c.id].vd = nvd;
         } else if (c.type === "zener") {
@@ -365,6 +369,8 @@ function solveCircuit(components, wires, tr) {
           const old = st[c.id].vd; let nv = va - vk; const maxStep = 1.0;
           if (nv - old > maxStep) nv = old + maxStep; else if (old - nv > maxStep) nv = old - maxStep;
           if (nv > 1.2) nv = 1.2; if (nv < -(Vz + 8)) nv = -(Vz + 8);
+          // A 1 V step overshoots the breakdown exponential (0.3·VT): limit −(v + Vz) with pnjlim, as SPICE does.
+          if (nv < -Vz) { const nzt = 0.3 * VT; nv = -Vz - pnjlim(-(nv + Vz), -(old + Vz), nzt, nzt * Math.log(nzt / (Math.SQRT2 * 1e-9))); }
           maxdv = Math.max(maxdv, Math.abs(nv - old));
           st[c.id].vd = nv;
         } else {
@@ -377,7 +383,8 @@ function solveCircuit(components, wires, tr) {
           st[c.id].vd = nv;
         }
       }
-      if (maxdv < 1e-7) break;
+      converged = maxdv < 1e-7;
+      if (converged) break;
     }
     x = xi;
   }
@@ -500,7 +507,7 @@ function solveCircuit(components, wires, tr) {
   for (const c of components) result[c.id].pinNodes = c.pins.map(nodeOf); // na/nb name two pins only: the node of every pin, for the analyses that must see all a part touches
   const nodeVoltage = {};
   for (const r of roots) nodeVoltage[r] = Vk(r);
-  return { ok: true, result, nodeVoltage, ref, shortCircuit, capV, indI, latch555 };
+  return { ok: true, result, nodeVoltage, ref, shortCircuit, capV, indI, latch555, converged };
 }
 
 /* ---- Sinusoidal steady state: complex-impedance analysis (frequency response) ---- */
@@ -1669,7 +1676,7 @@ function solveMixed(components, wires) {
     else if (c.type === "athresh") result[c.id] = { mixed: "athresh", vin: vIn[c.id] || 0, bit: thBit[c.id], thr: (c.value == null ? 2.5 : c.value), voltage: vIn[c.id] || 0, current: 0 };
     else result[c.id] = { mixed: "schmitt", vin: vIn[c.id] || 0, bit: thBit[c.id], vhi: (c.vhi == null ? 3 : c.vhi), vlo: (c.vlo == null ? 2 : c.vlo), voltage: vIn[c.id] || 0, current: 0 };
   }
-  const out = Object.assign({}, dRes, { mixed: true, ok: (aRes.ok || userAna.length === 0), analogOk: aRes.ok, result, nodeVoltage: aRes.nodeVoltage || {} });
+  const out = Object.assign({}, dRes, { mixed: true, ok: (aRes.ok || userAna.length === 0), analogOk: aRes.ok, result, nodeVoltage: aRes.nodeVoltage || {}, converged: aRes.converged });
   out.busVal = dRes.busVal;
   return out;
 }
