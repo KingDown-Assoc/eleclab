@@ -475,7 +475,7 @@ function solveCircuit(components, wires, tr) {
     const va = V(c.pins[0]); const vb = c.pins[1] !== undefined ? V(c.pins[1]) : 0;
     let current = 0, voltage = va - vb, power = 0;
     const R = elemR(c);
-    if (c.type === "resistor" || c.type === "pot" || c.type === "motor" || c.type === "lamp") { current = voltage / (R || 1e-6); power = voltage * current; }
+    if (c.type === "resistor" || c.type === "pot" || c.type === "motor" || c.type === "lamp" || c.type === "ldr" || c.type === "thermistor") { current = voltage / (R || 1e-6); power = voltage * current; }
     else if (c.type === "relay") { current = voltage / Math.max(c.coilR || 200, 1); power = voltage * current; }
     else if (c.type === "fuse") { current = R === null ? 0 : voltage / R; }
     else if (c.type === "battery" || c.type === "acsource") { current = sourceCurrents.get(c.id) || 0; power = voltage * current; }
@@ -575,6 +575,7 @@ function solveAC(components, wires, omega) {
     const a = nodeOf(c.pins[0]), bb = nodeOf(c.pins[1]);
     if (c.type === "resistor" || c.type === "pot" || c.type === "motor" || c.type === "lamp") stampY(a, bb, { re: 1 / Math.max(c.value || 1e-6, 1e-6), im: 0 });
     else if (c.type === "fuse") { if (c.state !== "blown") stampY(a, bb, { re: 1 / FUSE_R, im: 0 }); }
+    else if (c.type === "ldr" || c.type === "thermistor") stampY(a, bb, { re: 1 / elemR(c), im: 0 });
     else if (c.type === "capacitor") stampY(a, bb, { re: 0, im: omega * Math.max((c.value || 0) * 1e-6, 1e-12) });
     else if (c.type === "inductor") stampY(a, bb, { re: 0, im: -1 / (omega * Math.max(c.value || 0, 1e-9)) });
   }
@@ -643,6 +644,7 @@ function solveACNodes(components, wires, omega) {
     const a = nodeOf(c.pins[0]), bb = nodeOf(c.pins[1]);
     if (c.type === "resistor" || c.type === "pot" || c.type === "motor" || c.type === "lamp") stampY(a, bb, { re: 1 / Math.max(c.value || 1e-6, 1e-6), im: 0 });
     else if (c.type === "fuse") { if (c.state !== "blown") stampY(a, bb, { re: 1 / FUSE_R, im: 0 }); }
+    else if (c.type === "ldr" || c.type === "thermistor") stampY(a, bb, { re: 1 / elemR(c), im: 0 });
     else if (c.type === "capacitor") stampY(a, bb, { re: 0, im: omega * Math.max((c.value || 0) * 1e-6, 1e-12) });
     else if (c.type === "inductor") stampY(a, bb, { re: 0, im: -1 / (omega * Math.max(c.value || 0, 1e-9)) });
   }
