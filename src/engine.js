@@ -78,6 +78,9 @@ function mosRegion(vgs, vds) {
 }
 // Newton step limiter.
 const mosLim = (vn, vo, d) => { const dv = vn - vo; return dv > d ? vo + d : dv < -d ? vo - d : vn; };
+// findBlocker lowers it around its trial solves: 50 Newton steps in a row past this junction current mean a short, which is all a trial needs to know.
+// A solve that only overshoots comes back sooner (22 steps at most over 11 000 random trials).
+let trialGiveUp = Infinity;
 
 function solveCircuit(components, wires, tr) {
   const GMIN = 1e-9;
@@ -256,8 +259,9 @@ function solveCircuit(components, wires, tr) {
     const BF = 200, BR = 2, BIS = 1e-15;
     const st = {};
     nlEls.forEach((c) => { st[c.id] = c.type === "npn" ? { vbe: 0.6, vbc: -1 } : (c.type === "nmos" || c.type === "pmos") ? { vc: 0, vd: 0.1 } : c.type === "zener" ? { vd: -0.5 } : { vd: c.type === "opamp" ? 0 : 0.5 }; });
-    let xi = solveLinear(A, b);
+    let xi = solveLinear(A, b), over = 0;
     for (let it = 0; it < 200; it++) {
+      let peak = 0; // largest current of a junction under pnjlim (diode, LED, NPN): a Zener's clamped steps overshoot further
       const Ai = A.map((r) => r.slice()), bi = b.slice();
       for (const c of nlEls) {
         if (c.type === "npn") {
@@ -267,6 +271,7 @@ function solveCircuit(components, wires, tr) {
           const Ic = BIS * ((ebe - ebc) - (ebc - 1) / BR);
           const Ib = BIS * ((ebe - 1) / BF + (ebc - 1) / BR);
           const Ie = -(Ic + Ib);
+          peak = Math.max(peak, Math.abs(Ic), Math.abs(Ib));
           const gicbe = BIS * ebe / VT, gicbc = -(BIS * ebc / VT) * (1 + 1 / BR);
           const gibbe = BIS * ebe / (BF * VT), gibbc = BIS * ebc / (BR * VT);
           const gm = 1e-12;
@@ -329,6 +334,7 @@ function solveCircuit(components, wires, tr) {
           const { Is, n } = diodeModel(c), nvt = n * VT;
           const v = st[c.id].vd, ev = Math.exp(Math.min(v / nvt, 80));
           const Id = Is * (ev - 1), Gd = (Is / nvt) * ev, Ieq = Id - Gd * v;
+          peak = Math.max(peak, Math.abs(Id));
           const a = idx(c.pins[0]), k = idx(c.pins[1]);
           if (a >= 0) { Ai[a][a] += Gd; bi[a] -= Ieq; }
           if (k >= 0) { Ai[k][k] += Gd; bi[k] += Ieq; }
@@ -336,6 +342,7 @@ function solveCircuit(components, wires, tr) {
         }
       }
       xi = solveLinear(Ai, bi);
+      if ((over = peak > trialGiveUp ? over + 1 : 0) >= 50) break;
       let maxdv = 0;
       for (const c of nlEls) {
         if (c.type === "npn") {
@@ -1786,6 +1793,77 @@ function powerBudget(components, sim) {
   const eta = delivered > 1e-12 ? Math.min(dissipated / delivered, 1) : 0;
   return { ok: true, dissipated, delivered, eta, maxComp, perComp };
 }
+
+// Largest current a static solve carries (A), or 0 when it could be mere leak through solveCircuit's GMIN shunts (open loop, open current source).
+function flowCurrent(sim) {
+  if (!sim || !sim.ok || !sim.result) return 0;
+  let I = 0, leak = 0;
+  for (const id in sim.result) { const r = sim.result[id]; I = Math.max(I, Math.abs(r.current) || 0, Math.abs(r.ib) || 0); }
+  for (const n in sim.nodeVoltage || {}) leak += 1e-9 * (Math.abs(sim.nodeVoltage[n]) || 0);
+  return I > 10 * leak + 1e-12 ? I : 0; // the floor drops round-off when every node sits at 0 V
+}
+export { flowCurrent };
+const FLOW_SHOWN = 5e-5; // A: 0,1 mA once rounded, the smallest current the dashboard shows
+export { FLOW_SHOWN };
+
+// Parts that can stop every current and the pins a wire joins to make each conduct; voltmeter last, as one across a blocked part is not the culprit.
+const BLOCKERS = [
+  ["switch", (c) => c.type === "switch" && c.state === "open", () => [0, 1]],
+  ["fuse", (c) => c.type === "fuse" && c.state === "blown", () => [0, 1]],
+  ["capacitor", (c) => c.type === "capacitor", () => [0, 1]],
+  ["spdt", (c) => c.type === "spdt", (c) => [0, c.state === "2" ? 1 : 2]],
+  ["diode", (c) => c.type === "diode" || c.type === "led" || c.type === "zener", () => [0, 1]],
+  ["relay", (c) => c.type === "relay" && c.state !== "closed", () => [2, 3]],
+  ["transistor", (c) => c.type === "npn" || c.type === "nmos" || c.type === "pmos", () => [0, 2]],
+  ["voltmeter", (c) => c.type === "voltmeter" || (c.type === "multimeter" && (c.mode || "V") === "V"), () => [0, 1]],
+];
+// Names what stops the current by re-solving with each kind of part bridged: bridging must not short a source, but a capacitor across it blocks all the same.
+function findBlocker(components, wires, sim, run) {
+  const tiny = flowCurrent(sim) > 0; // the loop is closed: only a semiconductor that does not conduct (< 1 µA) can be throttling the current
+  // solveCircuit flags no short behind an internal resistance: the terminal voltage collapses instead
+  const shorted = (s) => s.shortCircuit || components.some((c) => (c.type === "battery" || c.type === "acsource") && s.result?.[c.id] && Math.abs(s.result[c.id].voltage) < 0.01 * Math.abs(c.value || 0));
+  // a part straight across a source shorts it once bridged, so it is never the culprit: leaving it out spares the one-by-one pass
+  const pair = (x, y) => (x == null || y == null ? null : [x, y].sort().join("|"));
+  const srcPairs = new Set(components.filter((c) => c.type === "battery" || c.type === "acsource").map((c) => pair(sim.result?.[c.id]?.na, sim.result?.[c.id]?.nb)).filter(Boolean)); // no null: a pin with no known node must not match
+  const nodeAt = (c, p) => { const r = sim.result?.[c.id]; return !r ? null : r.pinNodes ? r.pinNodes[p] : p === 0 ? r.na : p === 1 ? r.nb : p === 2 ? r.nce : null; }; // nce: a transistor's pin 2
+  const acrossSrc = (c, [a, b]) => srcPairs.has(pair(nodeAt(c, a), nodeAt(c, b)));
+  // Peel off the parts that touch at most one live node (two pins or more on it), down a hanging chain: no current passes through them, so bridging one closes nothing.
+  // Pins are counted, not parts: a relay's coil and contact on one node still pass a current through it. An op-amp's output returns through the reference node.
+  const res = Object.entries(sim.result || {}), known = res.length > 0 && res.every(([, r]) => r.pinNodes), deg = {}, gone = new Set();
+  const amps = new Set(components.filter((c) => c.type === "opamp").map((c) => c.id));
+  const touch = (id, r) => (amps.has(id) && sim.ref != null ? [...r.pinNodes, sim.ref] : r.pinNodes);
+  if (known) for (const [id, r] of res) for (const n of touch(id, r)) deg[n] = (deg[n] || 0) + 1;
+  for (let again = known; again; ) {
+    again = false;
+    for (const [id, r] of res) if (!gone.has(id) && new Set(touch(id, r).filter((n) => deg[n] > 1)).size < 2) { gone.add(id); for (const n of touch(id, r)) deg[n]--; again = true; }
+  }
+  const idle = (c, [a, b]) => { const pn = sim.result?.[c.id]?.pinNodes; return known && !!pn && (gone.has(c.id) || pn[a] === pn[b] || deg[pn[a]] < 2 || deg[pn[b]] < 2); };
+  const trial = (extra) => { trialGiveUp = 1e4; try { return run(components, wires.concat(extra)); } finally { trialGiveUp = Infinity; } };
+  const parts = Math.max(components.length, res.length); // each run re-solves every part, those inside blocks too
+  let budget = 1000; // part-solves
+  for (const [kind, is, pins] of BLOCKERS) {
+    if (tiny && kind !== "diode" && kind !== "transistor") continue;
+    const cands = components.filter((c) => is(c) && !(tiny && Math.abs(sim.result?.[c.id]?.current || 0) >= 1e-6) && !idle(c, pins(c)) && (kind === "capacitor" || !acrossSrc(c, pins(c))));
+    // all at once (parts in series), then one by one if that shorts a source
+    const sets = cands.length > 1 ? [cands, ...cands.map((c) => [c])] : cands.length ? [cands] : [];
+    for (const set of sets) {
+      // shortcut: past 1000 part-solves (about 4 runs at 230 parts) the one-by-one passes stop, each later kind still gets its all-at-once run; upgrade with a topological short check
+      if (set !== cands && budget < parts) break;
+      budget -= parts;
+      const s = trial(set.map((c) => { const [a, b] = pins(c); return { id: "$try_" + c.id, a: c.id + ":" + a, b: c.id + ":" + b }; }));
+      const I = flowCurrent(s), short = shorted(s), flows = tiny ? I >= FLOW_SHOWN : I > 0;
+      if (!short && !flows && set === cands) break; // nothing passes with all of them bridged: no single one will
+      if (short ? kind !== "capacitor" : !flows) continue;
+      const ids = set.map((c) => c.id);
+      if (kind !== "diode") return { kind, ids };
+      // under 1 mV a diode's voltage is round-off, not a reverse bias
+      const back = set.filter((c) => c.type !== "zener" && (sim.result?.[c.id]?.voltage || 0) < -1e-3).map((c) => c.id);
+      return back.length ? { kind: "reversed", ids: back } : { kind: "threshold", ids };
+    }
+  }
+  return null;
+}
+export { findBlocker };
 
 /* DC operating-point sweep: vary one field of one component across a range and
    record an output quantity (voltage / current / power) of a target component.

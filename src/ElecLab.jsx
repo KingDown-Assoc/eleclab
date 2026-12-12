@@ -10,6 +10,7 @@ import {
 
 import { sanitizeCircuit } from "./engine.js";
 import { solveArduino, BUS_W, LOGIC_GATES, SEG7_MAP, acAnalysis, batRint, busSimulate, clockTick, compNet, dcSweep, findNetConflicts, flattenChips, freqResponse, gateCost, hasBridge, hasDff, isBusComp, kirchhoffAnalysis, makeUF, maxPower, measureResistance, powerBudget, simulate, solveACNodes, solveCircuit, solveMixed, stepResponse, thevenin } from "./engine.js";
+import { flowCurrent, findBlocker, FLOW_SHOWN } from "./engine.js";
 
 /* ============================================================
    French formatting
@@ -6181,36 +6182,20 @@ function measureSignals(trace, signals, srcId, f) {
 function diagnose(components, wires, sim) {
   const comps = components;
   if (comps.length === 0) return [{ level: "info", msg: "Ajoute une pile et un composant pour commencer." }];
+  // While the sketch runs, sim is the Arduino's live solve: a fixed message, not a verdict blinking with its outputs.
+  if (sim.ardId && !sim.shortCircuit) return [{ level: "info", msg: "L'Arduino exécute son programme : ses broches pilotent le circuit au rythme du code." }];
+  if (sim.logic && !sim.mixed) return [{ level: "info", msg: "Circuit logique : chaque fil porte un niveau 0 ou 1, imposé par les entrées. Le simulateur calcule ces niveaux, pas des courants." }];
   const bats = comps.filter((c) => c.type === "battery" || c.type === "acsource");
   const out = [];
+  const isSrc = (c) => bats.includes(c) || c.type === "isource" || c.type === "dac";
 
-  const touched = new Set(); wires.forEach((w) => { touched.add(w.a); touched.add(w.b); });
-  const danglingCount = comps.flatMap((c) => (c.type === "ground" ? [c.id + ":0"] : [c.id + ":0", c.id + ":1"])).filter((p) => !touched.has(p)).length;
-
-  const conn = (opt = {}) => {
-    const uf = makeUF();
-    comps.forEach((c) => { uf.find(c.id + ":0"); if (c.type !== "ground") uf.find(c.id + ":1"); if (c.type === "spdt") uf.find(c.id + ":2"); });
-    wires.forEach((w) => uf.union(w.a, w.b));
-    const gl = comps.filter((c) => c.type === "ground");
-    for (let i = 1; i < gl.length; i++) uf.union(gl[0].id + ":0", gl[i].id + ":0");
-    comps.forEach((c) => {
-      if (c.type === "switch") { if (opt.forceSwitch || c.state === "closed") uf.union(c.id + ":0", c.id + ":1"); }
-      else if (c.type === "spdt") { if (opt.forceSpdt) { uf.union(c.id + ":0", c.id + ":1"); uf.union(c.id + ":0", c.id + ":2"); } else uf.union(c.id + ":0", c.id + ":" + (c.state === "2" ? "2" : "1")); }
-      else if (c.type === "fuse") { if (opt.forceFuse || c.state !== "blown") uf.union(c.id + ":0", c.id + ":1"); }
-      else if (c.type === "voltmeter") { if (opt.includeVolt) uf.union(c.id + ":0", c.id + ":1"); }
-      else if (c.type === "capacitor") { if (opt.forceCap) uf.union(c.id + ":0", c.id + ":1"); }
-      else if (["resistor", "pot", "motor", "lamp", "ammeter", "inductor", "wattmeter"].includes(c.type)) uf.union(c.id + ":0", c.id + ":1");
-      else if (c.type === "multimeter" && c.mode === "A") uf.union(c.id + ":0", c.id + ":1");
-    });
-    return uf;
-  };
-  const closed = (uf, b) => uf.find(b.id + ":0") === uf.find(b.id + ":1");
-
-  if (!bats.length) {
-    out.push({ level: "error", msg: "Il n'y a pas de source (pile ou générateur) : sans source d'énergie, rien ne circule." });
+  if (!comps.some(isSrc)) {
+    out.push(comps.some((c) => c.type === "arduino") ? { level: "info", msg: "Ce circuit est alimenté par l'Arduino : téléverse son programme (bouton ▶ en haut) pour que ses broches fournissent du courant." }
+      : comps.some((c) => c.type === "multimeter" && c.mode === "Ω") ? { level: "info", msg: "L'ohmmètre mesure une résistance avec sa propre pile : pas besoin de source pour cette mesure." }
+      : { level: "error", msg: "Il n'y a pas de source (pile ou générateur) : sans source d'énergie, rien ne circule." });
     return out;
   }
-  const b = bats[0];
+  if (!sim.ok) return [{ level: "warn", msg: "Ajoute une masse : quand la seule source est une source de courant, le simulateur a besoin d'une masse comme référence." }];
 
   const samePair = (c1, c2) => { const r1 = sim.result?.[c1.id], r2 = sim.result?.[c2.id]; if (!r1 || !r2 || r1.nb == null || r2.nb == null) return false; return [r1.na, r1.nb].sort().join("|") === [r2.na, r2.nb].sort().join("|"); };
   if (sim.ok && comps.some((c) => (c.type === "ammeter" || (c.type === "multimeter" && c.mode === "A")) && bats.some((bb) => samePair(c, bb)))) {
@@ -6223,22 +6208,28 @@ function diagnose(components, wires, sim) {
     return out;
   }
 
-  const carries = closed(conn(), b);
-  if (!carries) {
-    const openSwitch = comps.some((c) => c.type === "switch" && c.state === "open");
-    const blownFuse = comps.some((c) => c.type === "fuse" && c.state === "blown");
-    if (openSwitch && closed(conn({ forceSwitch: true }), b))
-      out.push({ level: "warn", msg: "Un interrupteur est ouvert : il coupe la boucle. Touche-le pour le fermer." });
-    else if (blownFuse && closed(conn({ forceFuse: true }), b))
-      out.push({ level: "warn", msg: "Un fusible a fondu et a coupé le circuit. Sélectionne-le pour le remplacer." });
-    else if (closed(conn({ includeVolt: true }), b))
-      out.push({ level: "warn", msg: "Le seul chemin passe par le voltmètre, qui bloque le courant. Le voltmètre se branche en parallèle, pas en série." });
-    else if (comps.some((c) => c.type === "capacitor") && closed(conn({ forceCap: true }), b))
-      out.push({ level: "info", msg: "Le condensateur bloque le courant continu une fois chargé — c'est normal. Active le mode Temps (en haut) pour observer sa charge sur l'oscilloscope." });
-    else if (comps.some((c) => c.type === "spdt") && closed(conn({ forceSpdt: true }), b))
-      out.push({ level: "warn", msg: "Un va-et-vient n'est pas dans la bonne position : le contact pointe vers la borne qui ne referme pas la boucle. Touche-le pour basculer." });
-    else
-      out.push({ level: "warn", msg: "La boucle n'est pas fermée : relie le + et le − de la pile par un chemin complet (pile → composant → retour à la pile)." + (danglingCount ? " (" + danglingCount + " borne" + (danglingCount > 1 ? "s" : "") + " non reliée" + (danglingCount > 1 ? "s" : "") + ".)" : "") });
+  const I = flowCurrent(sim);
+  if (I < FLOW_SHOWN) {
+    const meter = (c) => c.type === "voltmeter" || (c.type === "multimeter" && (c.mode || "V") === "V");
+    // besides the sources, only meters and parts with fewer than two pins in the solve: nothing can carry a current
+    if (comps.some(meter) && comps.every((c) => meter(c) || isSrc(c) || c.type === "node" || (c.type !== "chip" && sim.result?.[c.id]?.nb == null)))
+      return [{ level: "info", msg: "Le voltmètre mesure une tension sans faire circuler de courant : il est normal qu'aucun courant ne circule." }];
+    if (comps.every((c) => !isSrc(c) || !(c.type === "dac" ? sim.result?.[c.id]?.voltage : c.value)))
+      return [{ level: "info", msg: "La source est réglée sur 0 : elle ne peut faire circuler aucun courant." }];
+    const bl = findBlocker(comps, wires, sim, runCircuit);
+    const t = bl && comps.find((c) => c.id === bl.ids[0]).type;
+    const part = t === "led" ? "Une LED" : t === "zener" ? "Une diode Zener" : "Une diode";
+    out.push(!bl ? (I > 0 ? { level: "info", msg: "Le courant est très faible (moins de 0,1 mA) : la résistance du circuit est très grande." }
+      : { level: "warn", msg: comps.every((c) => !isSrc(c) || c.type === "battery") ? "La boucle n'est pas fermée : relie le + et le − de la pile par un chemin complet (pile → composant → retour à la pile)." : "La boucle n'est pas fermée : relie les deux bornes de la source par un chemin complet (source → composant → retour à la source)." })
+      : bl.kind === "switch" ? { level: "warn", msg: "Un interrupteur est ouvert : il coupe la boucle. Touche-le pour le fermer." }
+      : bl.kind === "fuse" ? { level: "warn", msg: "Un fusible a fondu et a coupé le circuit. Sélectionne-le pour le remplacer." }
+      : bl.kind === "voltmeter" ? { level: "warn", msg: "Le seul chemin passe par le voltmètre, qui bloque le courant. Le voltmètre se branche en parallèle, pas en série." }
+      : bl.kind === "capacitor" ? { level: "info", msg: "Le condensateur bloque le courant continu une fois chargé — c'est normal. Active le mode Temps (en haut) pour observer sa charge sur l'oscilloscope." }
+      : bl.kind === "spdt" ? { level: "warn", msg: "Un va-et-vient n'est pas dans la bonne position : le contact pointe vers la borne qui ne referme pas la boucle. Touche-le pour basculer." }
+      : bl.kind === "reversed" ? { level: "warn", msg: part + " est montée à l'envers : elle ne laisse passer le courant que dans un sens. Retourne-la, anode côté +." }
+      : bl.kind === "threshold" ? { level: "warn", msg: part + " reste bloquée : la tension à ses bornes n'atteint pas son seuil (" + (t === "led" ? "≈ 1,8 V" : t === "zener" && (sim.result?.[bl.ids[0]]?.voltage || 0) < 0 ? "sa tension Zener en inverse" : "≈ 0,7 V") + "). Augmente la tension de la source." }
+      : bl.kind === "relay" ? { level: "warn", msg: "Le contact du relais est ouvert : sa bobine ne reçoit pas assez de tension pour l'enclencher." }
+      : { level: "info", msg: "Un transistor bloqué coupe le seul chemin du courant : sa base (ou sa grille) ne reçoit pas la tension qui le rend passant." + (comps.some((c) => c.type === "nmos") && comps.some((c) => c.type === "pmos") ? " En CMOS, c'est normal : au repos, l'un des deux transistors est toujours bloqué." : "") });
     return out;
   }
 
@@ -6248,8 +6239,10 @@ function diagnose(components, wires, sim) {
   return out;
 }
 
+const diagCache = new WeakMap(); // sim → diagnose(): outlives the Dashboard, unmounted while the Inspector shows
 function Dashboard({ components, wires, sim, totalSourceCurrent, currentMission, completed, onReset, flowMode, onLoadSetup, quizPick, onQuiz, timeMode, tSim, trace, scopeSignals, acRef, energyJ, stepResp, onCriticalR, maxPow, onMatchLoad, onKirchhoff, heatMode, powerInfo, onThevenin, theveninRes, probeCount, onSweep, lint }) {
-  const diag = diagnose(components, wires || [], sim || {});
+  // the time view shows no verdict; sim only changes with the circuit (simSig): a pan, a drag or the Inspector swap does not re-run findBlocker's solves
+  const ds = sim || {}, diag = timeMode ? [] : diagCache.get(ds) || diagCache.set(ds, diagnose(components, wires || [], ds)).get(ds);
   const working = diag.some((d) => d.level === "ok");
   const activeRx = sim?.ok ? litLampIds(components, sim).length + components.filter((c) => c.type === "motor" && Math.abs(sim.result[c.id]?.current || 0) > 1e-3).length : 0;
   const caps = components.filter((c) => c.type === "capacitor");

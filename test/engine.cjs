@@ -20,6 +20,7 @@ src = src.replace(/^\s*export\s*\{[^}]*\}\s*;?\s*$/gm, "");
 
 // Liaisons exposées aux suites (publiques + quelques helpers internes du moteur).
 const EXPORTS = [
+  "flowCurrent", "findBlocker", "FLOW_SHOWN",
   "solveCircuit", "solveLogic", "simulate", "busSimulate", "busExpand",
   "sanitizeCircuit",
   "clockTick", "hasDff", "isBusComp", "busPortVal", "gateCost",
