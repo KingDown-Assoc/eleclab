@@ -9,8 +9,9 @@
 
 const LAMP_R = 30; // résistance interne d'une ampoule (Ω)
 
+// Union-find over pin names: Object.create(null), so a pin named "constructor" cannot hit Object.prototype.
 function makeUF() {
-  const parent = {};
+  const parent = Object.create(null);
   const find = (x) => { if (parent[x] === undefined) parent[x] = x; while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
   const union = (a, b) => { const ra = find(a), rb = find(b); if (ra !== rb) parent[ra] = rb; };
   return { find, union };
@@ -96,7 +97,7 @@ function solveCircuit(components, wires, tr) {
   if (ref === null) return { ok: false, reason: "NO_SOURCE", result: {}, nodeVoltage: {} };
 
   const intKey = (c) => "INT:" + c.id;
-  const nodeIndex = {};
+  const nodeIndex = Object.create(null);
   let N = 0;
   const addNode = (key) => { if (key === ref) return; if (!(key in nodeIndex)) nodeIndex[key] = N++; };
   const roots = new Set(components.flatMap((c) => c.pins.map(nodeOf)));
@@ -550,7 +551,7 @@ function solveAC(components, wires, omega) {
   let ref = null;
   for (const c of components) if (c.type === "ground") { ref = nodeOf(c.pins[0]); break; }
   if (ref === null) ref = nodeOf(acs[0].pins[1]);
-  const nodeIndex = {}; let N = 0;
+  const nodeIndex = Object.create(null); let N = 0;
   const addNode = (k) => { if (k === ref) return; if (!(k in nodeIndex)) nodeIndex[k] = N++; };
   for (const c of components) for (const p of c.pins) addNode(nodeOf(p));
   const kidx = (k) => (k === ref ? -1 : nodeIndex[k]);
@@ -617,7 +618,7 @@ function solveACNodes(components, wires, omega) {
   let ref = null;
   for (const c of components) if (c.type === "ground") { ref = nodeOf(c.pins[0]); break; }
   if (ref === null) ref = nodeOf(acs[0].pins[1]);
-  const nodeIndex = {}; let N = 0;
+  const nodeIndex = Object.create(null); let N = 0;
   const addNode = (k) => { if (k === ref) return; if (!(k in nodeIndex)) nodeIndex[k] = N++; };
   for (const c of components) for (const p of c.pins) addNode(nodeOf(p));
   const kidx = (k) => (k === ref ? -1 : nodeIndex[k]);
@@ -781,7 +782,7 @@ function measureResistance(components, wires, mmId) {
   G.forEach((e) => uf2.union(e[0], e[1]));
   if (G.length === 0 || uf2.find(nA) !== uf2.find(nB)) return { ok: true, R: Infinity };
   const nodeSet = [...new Set(G.flatMap((e) => [e[0], e[1]]))].filter((n) => n !== nB);
-  const idx = {}; nodeSet.forEach((n, i) => (idx[n] = i));
+  const idx = Object.create(null); nodeSet.forEach((n, i) => (idx[n] = i));
   if (idx[nA] === undefined) return { ok: true, R: Infinity };
   const N = nodeSet.length;
   const A = Array.from({ length: N }, () => new Array(N).fill(0));
@@ -896,7 +897,7 @@ function solveLogic(components, wires) {
   for (const c of components) for (const p of c.pins) uf.find(p);
   for (const w of wires) uf.union(w.a, w.b);
   const net = (pin) => uf.find(pin);
-  const level = {};
+  const level = Object.create(null);
   const isHi = (s) => s === 1 || s === "1" || s === true || s === "on";
   for (const c of components) {
     if (c.type === "in" || c.type === "clock") level[net(c.pins[0])] = isHi(c.state) ? 1 : 0;
@@ -906,7 +907,7 @@ function solveLogic(components, wires) {
   }
   const gates = components.filter((c) => LOGIC_GATES.includes(c.type));
   const zbufs = components.filter((c) => c.type === "zbuf");
-  const zMap = {}; for (const z of zbufs) { const n = net(z.pins[2]); (zMap[n] = zMap[n] || []).push(z); }
+  const zMap = Object.create(null); for (const z of zbufs) { const n = net(z.pins[2]); (zMap[n] = zMap[n] || []).push(z); }
   const hasZ = zbufs.length > 0;
   const lv = (pin) => (level[net(pin)] ? 1 : 0);
   const evalGate = (c) => {
@@ -943,7 +944,7 @@ function solveLogic(components, wires) {
 // Recursively flattens "chip" components into their internal primitives (combinational logic).
 function flattenChips(components, wires) {
   if (!components.some((c) => c.type === "chip")) return { comps: components, wires, portMap: {} };
-  const comps = [], outWires = [], portMap = {};
+  const comps = [], outWires = [], portMap = Object.create(null);
   for (const c of components) {
     if (c.type !== "chip") { comps.push(c); continue; }
     const pfx = c.id + "~", def = c.def || { comps: [], wires: [], ports: [] };
@@ -956,6 +957,73 @@ function flattenChips(components, wires) {
   for (const w of wires) outWires.push({ id: w.id, a: portMap[w.a] || w.a, b: portMap[w.b] || w.b });
   return { comps, wires: outWires, portMap };
 }
+/* ---- Circuits from outside (share link, file, localStorage): the trust boundary ---- */
+// JSON type of each field the app reads: a mistyped value is dropped, as if missing; unknown fields are kept (newer versions).
+const PART_FIELDS = {
+  name: "string", color: "string", mode: "string", code: "string", signed: "boolean", const: "boolean",
+  x: "number", y: "number", value: "number", q: "number", oreg: "number", freq: "number", rInt: "number", light: "number",
+  temp: "number", vref: "number", vlo: "number", vhi: "number", vpull: "number", vdrop: "number", coilR: "number",
+  price: "number", rmin: "number", rmax: "number", r0: "number", beta: "number", bits: "number", depth: "number",
+  orient: "int", width: "width", cells: "cells", state: "state", mem: "words", prog: "words", stages: "words", def: "object",
+};
+const WIRE_FIELDS = { id: "string", bus: "number" }, PORT_FIELDS = { pin: "string", side: "string", label: "string" };
+const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const isNum = (v) => typeof v === "number" && isFinite(v); // JSON "1e400" parses to Infinity
+const FIELD_OK = {
+  string: (v) => typeof v === "string", boolean: (v) => typeof v === "boolean", number: isNum, int: Number.isInteger,
+  // width and cells size loops, arrays and BigInt masks: whole numbers within what the inspector offers
+  width: (v) => Number.isInteger(v) && v >= 1 && v <= 64, cells: (v) => Number.isInteger(v) && v >= 1 && v <= 256,
+  state: (v) => typeof v === "string" || typeof v === "boolean" || isNum(v), words: Array.isArray, object: isObj,
+};
+// Numeric text ("100") used to work by coercion: it becomes a number. Not state: "1" and "2" are spdt positions.
+const NUM_KINDS = ["number", "int", "width", "cells"];
+const asNum = (v) => (typeof v === "string" && v.trim() !== "" && isFinite(v) ? Number(v) : v);
+const keepTyped = (o, fields) => {
+  const r = { ...o };
+  for (const k in fields) {
+    if (r[k] === undefined) continue;
+    if (NUM_KINDS.includes(fields[k])) r[k] = asNum(r[k]);
+    if (!FIELD_OK[fields[k]](r[k])) delete r[k];
+  }
+  return r;
+};
+// Ids and types index plain objects (result[c.id], TYPE_LABELS[c.type]): "constructor", "__proto__"… would read Object.prototype.
+const ownKey = (v) => typeof v === "string" && !(v in Object.prototype);
+// Parts need a text id and type; wires need two ends "<part id>:<pin>" or "<part id>#<port>" (chip insides alike).
+// A numeric id (hand-written file) becomes text, as the app compares ids with the text before ":" in wire ends.
+const idText = (o) => (isObj(o) && isNum(o.id) ? { ...o, id: String(o.id) } : o);
+function sanitizeParts(list, wireList, depth = 0) {
+  if (depth > 100) throw new RangeError("blocks nested too deep"); // before any browser's stack gives out (Firefox: about 2000 levels, and not a RangeError)
+  const comps = list.map(idText).filter((c) => isObj(c) && ownKey(c.id) && c.id && ownKey(c.type)).map((c) => {
+    const p = keepTyped(c, PART_FIELDS);
+    for (const k of ["mem", "prog", "stages"]) if (p[k]) p[k] = p[k].map(asNum).map((v) => (v === null || isNum(v) ? v : 0)); // null: unwritten RAM cell
+    if (p.def) {
+      const inner = sanitizeParts(Array.isArray(p.def.comps) ? p.def.comps : [], Array.isArray(p.def.wires) ? p.def.wires : [], depth + 1);
+      p.def = keepTyped({ ...p.def, comps: inner.comps, wires: inner.wires }, { name: "string" });
+      if (p.def.ports !== undefined) p.def.ports = Array.isArray(p.def.ports) ? p.def.ports.map((q) => keepTyped(isObj(q) ? q : {}, PORT_FIELDS)) : [];
+    }
+    return p;
+  });
+  const ids = new Set(comps.map((c) => c.id));
+  const end = (e) => typeof e === "string" && /[:#]/.test(e) && ids.has(e.split(/[:#]/)[0]);
+  return { comps, wires: wireList.filter((w) => isObj(w) && end(w.a) && end(w.b)).map((w) => keepTyped(idText(w), WIRE_FIELDS)) };
+}
+// Any value nested past `max` levels, counted without recursion: unknown fields are kept, and JSON.stringify recurses into them.
+function tooDeep(v, max) {
+  for (const stack = [[v, 0]]; stack.length; ) {
+    const [x, d] = stack.pop();
+    if (x && typeof x === "object") { if (d >= max) return true; for (const y of Object.values(x)) stack.push([y, d + 1]); }
+  }
+  return false;
+}
+// -> { components, wires } safe to load, or null if d is not a circuit.
+function sanitizeCircuit(d) {
+  if (!isObj(d) || !Array.isArray(d.components) || !Array.isArray(d.wires)) return null;
+  if (tooDeep(d, 400)) return null; // 100 nested blocks take about 300 levels; Firefox's JSON.stringify gives out near 1 000
+  // blocks nested past 100 levels: refused like a non-circuit, so "Mes circuits" still lists the other entries
+  try { const { comps, wires } = sanitizeParts(d.components, d.wires); return { components: comps, wires }; } catch (e) { if (e instanceof RangeError) return null; throw e; }
+}
+export { sanitizeCircuit };
 // Circuit cost in primitive gates and NAND equivalents (Turing Complete style).
 const NAND_COST = { nand: 1, not: 1, and: 2, or: 3, nor: 2, xor: 4, xnor: 5 };
 function gateCost(components, wires) {
@@ -978,7 +1046,7 @@ function findNetConflicts(components, wires, ls) {
   const net = (p) => uf.find(p);
   const lvl = (p) => (ls.netLevel[net(p)] ? 1 : 0);
   const hi = (s) => s === 1 || s === "1" || s === true || s === "on";
-  const vals = {}, dpins = {};
+  const vals = Object.create(null), dpins = Object.create(null);
   const add = (pin, v) => { const n = net(pin); (vals[n] = vals[n] || new Set()).add(v); (dpins[n] = dpins[n] || []).push(pin); };
   for (const c of components) {
     if (c.type === "in" || c.type === "clock") add(c.pins[0], hi(c.state) ? 1 : 0);
@@ -1090,7 +1158,7 @@ function busPortVal(sim, portPins, id, port) {
   return arr.length > 52 ? v : Number(v);
 }
 function busExpand(components, wires) {
-  const prims = [], pwires = [], portPins = {}, alias = {}; let n = 0; const uid = () => "bw" + (++n);
+  const prims = [], pwires = [], portPins = Object.create(null), alias = Object.create(null); let n = 0; const uid = () => "bw" + (++n);
   const setPort = (id, port, arr) => { (portPins[id] = portPins[id] || {})[port] = arr; };
   for (const c of components) {
     if (!isBusComp(c)) { prims.push(c); continue; }
@@ -1612,7 +1680,7 @@ function hasBridge(components) { return components.some((c) => BRIDGE_TYPES.incl
  * We loop until stabilization (≈2 passes without feedback).
  */
 function solveMixed(components, wires) {
-  const byId = {}; for (const c of components) byId[c.id] = c;
+  const byId = Object.create(null); for (const c of components) byId[c.id] = c;
   const Wb = (c) => c.width || BUS_W;
   const full = (c) => ((1 << Wb(c)) >>> 0) - 1;
   const vref = (c) => (c.vref == null ? 5 : c.vref);
